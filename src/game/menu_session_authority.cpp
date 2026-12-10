@@ -156,6 +156,7 @@ void __fastcall open_detour(void* list, uint64_t selected) noexcept {
     try {
         uint16_t word = 0; void* widget = nullptr; UObjectLiveHandle identity{};
         void* controller = static_cast<uint8_t*>(list) - PianoListSession::controller_list_member;
+        menu_session_authority().forget_note_speed(controller);
         (void)reclaim_selection_audio_activation_for_controller(
             controller, SelectionActivationTerminalReason::Reopen);
         (void)resolve_piano_menu_widget_binding(list, widget, identity);
@@ -320,6 +321,10 @@ void terminal_detour(void* controller, ControllerFn original,
     if (!lease) { try { original(controller); } catch (...) {} return; }
     const auto theme_owner = capture_ready_menu_session();
     if (theme_owner && theme_owner.controller == controller) menu_theme_runtime::retire();
+    if (reason == SelectionActivationTerminalReason::ControllerDestructor)
+        menu_session_authority().forget_note_speed(controller);
+    else if (reason == SelectionActivationTerminalReason::State5Exit)
+        menu_session_authority().note_speed_state5_exit(controller);
     const MenuSessionSnapshot ending = menu_session_authority().begin_ending(controller);
     if (ending) (void)cancel_song_preview("menu_terminal");
     if (ending) {

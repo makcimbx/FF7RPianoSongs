@@ -104,6 +104,11 @@ public:
         void* widget, UObjectLiveHandle identity) noexcept;
     MenuSessionSnapshot begin_close(void* list) noexcept;
     bool finish_close(const MenuSessionSnapshot& closing, uint16_t native_word) noexcept;
+    bool stage_note_speed(const MenuSessionSnapshot& ready, FNameValue name, int32_t index) noexcept;
+    void note_speed_state5_exit(void* controller) noexcept;
+    bool take_note_speed(const void* widget, const UObjectLiveHandle& identity,
+        FNameValue name, int32_t& index) noexcept;
+    void forget_note_speed(void* controller) noexcept;
     MenuSessionSnapshot begin_ending(void* controller) noexcept;
     bool retire(uint64_t generation) noexcept;
     MenuSessionSnapshot capture(bool allow_opening = false) const noexcept;
@@ -117,6 +122,9 @@ private:
     uint64_t generation_ = 0;
     bool disabled_ = false;
     MenuSessionSnapshot current_{};
+    MenuSessionSnapshot speed_session_{};
+    runtime_layouts::PianoListEntry speed_row_{};
+    bool speed_left_state5_ = false;
 };
 
 MenuSessionAuthority& menu_session_authority() noexcept;

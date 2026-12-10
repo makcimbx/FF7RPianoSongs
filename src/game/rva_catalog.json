@@ -1202,6 +1202,78 @@
       }
     },
     {
+      "id": "piano_note_speed_resolver",
+      "cpp_symbol": "PianoNoteSpeedResolver",
+      "kind": "function",
+      "subsystem": "selection",
+      "requirement": "release",
+      "validation": { "policy": "signature" },
+      "install_policy": "required_hook",
+      "status": "production",
+      "hook_owner": "selection",
+      "consumers": ["src/game/selection.cpp"],
+      "hook_spec": { "name": "piano_note_speed_resolver", "order": 62, "required_for_release_startup": true },
+      "builds": {
+        "ff7rebirth-steam-win64-6a16ced2": {
+          "rva": "0x039a1454",
+          "signature": {
+            "bytes": "48 89 74 24 18 48 89 7c 24 20 48 89 54 24 10 55 48 8b ec b8 50 00 00 00 e8 0f a7 7c fe",
+            "mask": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "evidence": [{
+            "type": "ghidra_static_analysis",
+            "path": "analysis/PianoNoteSpeedEvidence.md",
+            "detail": "State 9 resolves the confirmed name using the live list tuple after the shared menu close."
+          }]
+        },
+        "ff7rebirth-steam-win64-68fd6fde": {
+          "rva": "0x03c483c8",
+          "signature": {
+            "bytes": "48 89 74 24 18 48 89 7c 24 20 48 89 54 24 10 55 48 8b ec b8 50 00 00 00 e8 4b 6b 46 fe",
+            "mask": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "evidence": [{
+            "type": "ghidra_static_analysis",
+            "path": "analysis/PianoNoteSpeedEvidence.md",
+            "detail": "The older import has the same resolver ABI and row layout; its prologue call displacement differs."
+          }]
+        }
+      }
+    },
+    {
+      "id": "piano_note_speed_resolver_call",
+      "cpp_symbol": "PianoNoteSpeedResolverCall",
+      "kind": "call_site",
+      "subsystem": "selection",
+      "requirement": "release",
+      "validation": { "policy": "call_site" },
+      "install_policy": "signature_only",
+      "status": "production",
+      "hook_owner": null,
+      "consumers": ["src/game/selection.cpp"],
+      "hook_spec": null,
+      "builds": {
+        "ff7rebirth-steam-win64-6a16ced2": {
+          "rva": "0x03999cc9",
+          "signature": { "bytes": "e8 86 77 00 00 48 8d 54 24 70 89 44 24 30", "mask": "xxxxxxxxxxxxxx" },
+          "evidence": [{
+            "type": "ghidra_static_analysis",
+            "path": "analysis/PianoNoteSpeedEvidence.md",
+            "detail": "Exact state 9 resolver caller; native consumes EAX as a DWORD."
+          }]
+        },
+        "ff7rebirth-steam-win64-68fd6fde": {
+          "rva": "0x03c40f89",
+          "signature": { "bytes": "e8 3a 74 00 00 48 8d 54 24 70 89 44 24 30", "mask": "xxxxxxxxxxxxxx" },
+          "evidence": [{
+            "type": "ghidra_static_analysis",
+            "path": "analysis/PianoNoteSpeedEvidence.md",
+            "detail": "Exact matching state 9 call; relative CALL resolves to the older resolver body."
+          }]
+        }
+      }
+    },
+    {
       "id": "selected_entry_getter",
       "cpp_symbol": "SelectedEntryGetter",
       "kind": "function",

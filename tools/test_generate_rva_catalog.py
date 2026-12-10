@@ -547,8 +547,7 @@ class MenuThemeCatalogTests(unittest.TestCase):
         hook_ids = {entry_id for entry_id, _, _, _ in contracts}
         self.assertEqual({entry["id"] for entry in entries.values()
                           if entry["hook_owner"] == "menu_theme_palette"}, hook_ids)
-        previous_max = max(entry["hook_spec"]["order"] for entry in entries.values()
-                           if entry["hook_spec"] and entry["id"] not in hook_ids)
+        first_palette_order = min(entries[entry_id]["hook_spec"]["order"] for entry_id in hook_ids)
         evidence = json.loads((generator.ROOT / "analysis/MenuThemeStyles-20261021.json").read_text(encoding="utf-8"))
         for index, (entry_id, offset, owning, opacity) in enumerate(contracts):
             with self.subTest(entry=entry_id):
@@ -558,7 +557,7 @@ class MenuThemeCatalogTests(unittest.TestCase):
                 self.assertEqual(entry["hook_owner"], "menu_theme_palette")
                 self.assertEqual(entry["consumers"], ["src/game/menu_theme_palette.cpp"])
                 self.assertEqual(entry["hook_spec"], {
-                    "name": entry_id, "order": previous_max + 1 + index,
+                    "name": entry_id, "order": first_palette_order + index,
                     "required_for_release_startup": False})
                 contract = evidence["functions"][entry_id]
                 if opacity == "false":

@@ -36,6 +36,7 @@ MenuSessionSnapshot MenuSessionAuthority::begin_open(void* controller, void* lis
         return {};
     }
     if (current_) return {};
+    speed_session_ = {};
     current_ = {++generation_, MenuSessionPhase::Opening,
         controller, list, widget, identity, list_ownership};
     if (this == &g_authority) {
@@ -70,6 +71,7 @@ bool MenuSessionAuthority::finish_close(const MenuSessionSnapshot& closing,
     std::lock_guard lock(mutex_);
     if (!same_menu_session(current_, closing, false)
         || current_.phase != MenuSessionPhase::Closing) return false;
+    if (word != runtime_layouts::PianoListSession::closing) speed_session_ = {};
     if (word == runtime_layouts::PianoListSession::closing) {
         current_ = {};
         if (this == &g_authority) g_active_generation.store(0, std::memory_order_release);
@@ -79,6 +81,44 @@ bool MenuSessionAuthority::finish_close(const MenuSessionSnapshot& closing,
             g_ready_generation.store(current_.generation, std::memory_order_release);
     } else { current_.phase = MenuSessionPhase::Failed; return false; }
     return true;
+}
+
+bool MenuSessionAuthority::stage_note_speed(const MenuSessionSnapshot& ready,
+    FNameValue name, int32_t index) noexcept {
+    std::lock_guard lock(mutex_);
+    if (disabled_ || current_.phase != MenuSessionPhase::Ready
+        || !same_menu_session(current_, ready) || !name.comparison_id || index < 0) return false;
+    speed_session_ = current_;
+    speed_row_ = {name, index};
+    speed_left_state5_ = false;
+    return true;
+}
+
+void MenuSessionAuthority::note_speed_state5_exit(void* controller) noexcept {
+    std::lock_guard lock(mutex_);
+    if (speed_session_.controller != controller || !speed_session_) return;
+    // A second exit cannot authorize a replay if state 9 skipped its speed lookup.
+    if (current_ || speed_left_state5_) speed_session_ = {};
+    else speed_left_state5_ = true;
+}
+
+bool MenuSessionAuthority::take_note_speed(const void* widget, const UObjectLiveHandle& identity,
+    FNameValue name, int32_t& index) noexcept {
+    std::lock_guard lock(mutex_);
+    if (disabled_ || current_ || !speed_session_ || !speed_left_state5_) return false;
+    const auto session = speed_session_;
+    speed_session_ = {};
+    if (session.generation != generation_
+        || session.widget != widget || !handles_equal(session.widget_identity, identity)
+        || speed_row_.row_name.comparison_id != name.comparison_id
+        || speed_row_.row_name.number != name.number) return false;
+    index = speed_row_.speed_index;
+    return true;
+}
+
+void MenuSessionAuthority::forget_note_speed(void* controller) noexcept {
+    std::lock_guard lock(mutex_);
+    if (speed_session_.controller == controller) speed_session_ = {};
 }
 
 MenuSessionSnapshot MenuSessionAuthority::begin_ending(void* controller) noexcept {
@@ -93,6 +133,7 @@ MenuSessionSnapshot MenuSessionAuthority::begin_ending(void* controller) noexcep
 bool MenuSessionAuthority::retire(uint64_t generation) noexcept {
     std::lock_guard lock(mutex_);
     if (!current_ || current_.generation != generation) return false;
+    if (speed_session_.generation == generation) speed_session_ = {};
     current_ = {};
     if (this == &g_authority) {
         g_active_generation.store(0, std::memory_order_release);
@@ -122,7 +163,7 @@ bool MenuSessionAuthority::matches(uint64_t generation, void* widget,
 }
 
 void MenuSessionAuthority::shutdown() noexcept {
-    std::lock_guard lock(mutex_); disabled_ = true; current_ = {};
+    std::lock_guard lock(mutex_); disabled_ = true; current_ = {}; speed_session_ = {};
     if (this == &g_authority) {
         g_active_generation.store(0, std::memory_order_release);
         g_ready_generation.store(0, std::memory_order_release);

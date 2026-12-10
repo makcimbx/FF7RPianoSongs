@@ -206,6 +206,43 @@ int main() {
     void* list = reinterpret_cast<void*>(0x16f0);
     void* widget = reinterpret_cast<void*>(0x2000);
     UObjectLiveHandle identity{7, 11};
+    {
+        MenuSessionAuthority speed;
+        const FNameValue name{123, 4};
+        const auto open = [&](uint16_t word) {
+            const auto opening = speed.begin_open(controller, list, widget, identity, word);
+            return speed.publish_ready(opening, 1, widget, identity) ? speed.capture() : MenuSessionSnapshot{};
+        };
+        auto ready = open(0);
+        int32_t index = -1;
+        const auto lookup = [&] { return speed.take_note_speed(widget, identity, name, index); };
+        const auto close = [&] { return speed.finish_close(speed.begin_close(list), 0x0100); };
+        if (!speed.stage_note_speed(ready, name, 1) || lookup()
+            || !speed.finish_close(speed.begin_close(list), 1)
+            || !close())
+            return fail("note speed fixture could not reopen after rejected close");
+        speed.note_speed_state5_exit(controller);
+        if (lookup())
+            return fail("note speed escaped an unconfirmed close");
+        for (int scenario = 0; scenario < 6; ++scenario) {
+            ready = open(0x0100);
+            if (!speed.stage_note_speed(ready, name, scenario) || !close() || lookup())
+                return fail("note speed was not staged exclusively for gameplay");
+            speed.note_speed_state5_exit(controller);
+            if (scenario == 1 && speed.take_note_speed(widget, identity, {123, 5}, index))
+                return fail("note speed accepted a different FName number");
+            if (scenario == 2 && speed.take_note_speed(widget, {7, 12}, name, index))
+                return fail("note speed accepted a reused widget address");
+            if (scenario == 3) speed.note_speed_state5_exit(controller);
+            if (scenario == 4) speed.forget_note_speed(controller);
+            if (scenario == 5) {
+                if (!open(0x0100) || !close()) return fail("note speed cancel fixture failed");
+                speed.note_speed_state5_exit(controller);
+            }
+            if (lookup() != (scenario == 0) || (scenario == 0 && (index != 0 || lookup())))
+                return fail("confirmed note speed was lost or reused after invalidation");
+        }
+    }
     MenuSessionAuthority authority;
     if (!authority.try_idle_for_catalog_adoption())
         return fail("idle menu authority rejected adoption try-check");

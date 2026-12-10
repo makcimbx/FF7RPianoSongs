@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <intrin.h>
 #include <mutex>
@@ -32,6 +33,7 @@ using SelectIndexHelperFn = uintptr_t(__fastcall*)(void* wrapper, int32_t index,
 using SelectedEntryUseFn = uintptr_t(__fastcall*)(void* context, void* wrapper, void* value);
 using SelectedEntryGetterFn = uintptr_t(__fastcall*)(void* context, void* out_entry);
 using ActionStateQueryFn = bool(__fastcall*)(void* action_ref);
+using NoteSpeedResolverFn = int32_t(__fastcall*)(const void* list, uint64_t name);
 
 using PianoListEntry = runtime_layouts::PianoListEntry;
 using PianoActivationGetterFrame = runtime_layouts::PianoActivationGetterFrame;
@@ -61,6 +63,7 @@ SelectIndexHelperFn g_original_select_index_helper = nullptr;
 SelectedEntryUseFn g_original_selected_entry_use = nullptr;
 SelectedEntryGetterFn g_original_selected_entry_getter = nullptr;
 ActionStateQueryFn g_original_action_state_query = nullptr;
+NoteSpeedResolverFn g_original_note_speed_resolver = nullptr;
 std::mutex g_selection_state_mutex;
 SelectionAliasState g_selection_state;
 core::RawRvaHook g_on_menu_selected_index_changed_body_hook;
@@ -68,6 +71,7 @@ core::RawRvaHook g_select_index_helper_hook;
 core::RawRvaHook g_selected_entry_use_hook;
 core::RawRvaHook g_selected_entry_getter_hook;
 core::RawRvaHook g_action_state_query_hook;
+core::RawRvaHook g_note_speed_resolver_hook;
 OnMenuSelectedIndexChangedBodyFn g_original_on_menu_selected_index_changed_body = nullptr;
 uintptr_t g_selection_exe_base = 0;
 menu_theme_runtime::SelectionObserver g_theme_selection_observer = nullptr;
@@ -474,6 +478,12 @@ uintptr_t __fastcall selected_entry_getter_detour(void* context, void* out_entry
     if (!callback) {
         return g_original_selected_entry_getter(context, out_entry);
     }
+    const uintptr_t activation_getter_return = g_selection_exe_base
+        && rva::SelectedEntryGetterActivationReturn
+        ? g_selection_exe_base + rva::SelectedEntryGetterActivationReturn
+        : 0;
+    const bool activation_getter = selection_activation_getter_return_exact(
+        return_address, activation_getter_return);
     const auto forward_original = [&]() {
         const auto result = g_original_selected_entry_getter(context, out_entry);
         std::uint64_t stock_name=0;
@@ -502,21 +512,32 @@ uintptr_t __fastcall selected_entry_getter_detour(void* context, void* out_entry
         const auto session = capture_ready_menu_session();
         PianoListArrayView stock_list{};
         int32_t first_custom = 0;
-        if (g_selection_exe_base && rva::SelectedEntryGetterActivationReturn
-            && return_address == g_selection_exe_base + rva::SelectedEntryGetterActivationReturn
+        const bool stock_activation = activation_getter
             && session && session.widget == context
             && validate_live_uobject_handle(context, session.widget_identity)
             && read_music_list_array(context, stock_list)
             && piano_list_first_custom_row(context, session.widget_identity, first_custom)
             && selected_index >= 0 && selected_index < first_custom
-            && selected_index < stock_list.count)
-            registry().clear_last_played_focus();
+            && selected_index < stock_list.count;
+        if (stock_activation) registry().clear_last_played_focus();
         if (revoke_selection_audio_activation_if_pending()) {
             log_activation_handoff(false, "descriptor_drift",
                 prior_selection.generation, prior_selection.generation);
         }
         clear_active_selection();
-        return forward_original();
+        const auto result = forward_original();
+        PianoListEntry row{};
+        uint64_t name = 0;
+        if (stock_activation && g_original_note_speed_resolver
+            && PianoActivationGetterFrame::matches_local_output(kActivationOutputOffset,
+                reinterpret_cast<uintptr_t>(_AddressOfReturnAddress()),
+                reinterpret_cast<uintptr_t>(out_entry), result)
+            && core::safe_copy_bytes(out_entry, &name, sizeof(name))
+            && read_list_entry(stock_list, selected_index, row)
+            && std::bit_cast<uint64_t>(row.row_name) == name) {
+            menu_session_authority().stage_note_speed(session, row.row_name, row.speed_index);
+        }
+        return result;
     }
 
     PianoListArrayView list{};
@@ -524,12 +545,6 @@ uintptr_t __fastcall selected_entry_getter_detour(void* context, void* out_entry
     UObjectLiveHandle context_identity{};
     const bool context_identity_exact
         = capture_live_uobject_handle(context, context_identity);
-    const uintptr_t activation_getter_return = g_selection_exe_base
-        && rva::SelectedEntryGetterActivationReturn
-        ? g_selection_exe_base + rva::SelectedEntryGetterActivationReturn
-        : 0;
-    const bool activation_getter = selection_activation_getter_return_exact(
-        return_address, activation_getter_return);
     const SelectionSnapshot prior_selection = registry().selection_snapshot();
     const SelectionActivationListContext list_context
         = context_identity_exact
@@ -637,9 +652,56 @@ uintptr_t __fastcall selected_entry_getter_detour(void* context, void* out_entry
                     std::string("[selection] activation_getter status=rejected predicate=") + predicate);
             } catch (...) {}
             if(!written)result=0;
+        } else if (g_original_note_speed_resolver) {
+            const auto session = capture_ready_menu_session();
+            int32_t first_custom = 0;
+            PianoListArrayView live_list{};
+            PianoListEntry row{};
+            if (session && session.widget == context
+                && validate_live_uobject_handle(context, session.widget_identity)
+                && piano_list_first_custom_row(context, session.widget_identity, first_custom)
+                && selected_index >= first_custom
+                && read_music_list_array(context, live_list)
+                && read_list_entry(live_list, selected_index, row)) {
+                menu_session_authority().stage_note_speed(
+                    session, std::bit_cast<FNameValue>(written_name), row.speed_index);
+            }
         }
     }
     return result;
+}
+
+int32_t __fastcall note_speed_resolver_detour(const void* list, uint64_t name)
+{
+    const auto original = g_original_note_speed_resolver;
+    if (!original) return 0;
+    auto callback = non_audio_hook_gate().try_enter();
+    if (!callback || reinterpret_cast<uintptr_t>(_ReturnAddress())
+        != g_selection_exe_base + rva::PianoNoteSpeedResolverCall + 5)
+        return original(list, name);
+
+    PianoListEntry row{std::bit_cast<FNameValue>(name)};
+    UObjectLiveHandle identity{};
+    if (!capture_live_uobject_handle(const_cast<void*>(list), identity)) identity = {};
+    if (!menu_session_authority().take_note_speed(list, identity, row.row_name, row.speed_index))
+        return original(list, name);
+
+    // Both cataloged resolver bodies read only these two list fields and never retain the row.
+    struct ListInput {
+        std::byte prefix[runtime_layouts::PianoMusicList::entries]{};
+        const PianoListEntry* entries;
+        int32_t count;
+    };
+    static_assert(offsetof(ListInput, count) == runtime_layouts::PianoMusicList::count);
+    const ListInput input{{}, &row, 1};
+    const auto frames = original(&input, name);
+    try {
+        std::ostringstream out;
+        out << "[selection] note_speed status=resolved name=0x" << std::hex << name << std::dec
+            << " index=" << row.speed_index << " streaming_frames=" << frames;
+        core::log(core::LogLevel::Info, out.str());
+    } catch (...) {}
+    return frames;
 }
 
 bool __fastcall action_state_query_detour(void* action_ref)
@@ -943,6 +1005,21 @@ bool install_selection_hooks(const HookInstallContext& context)
         shutdown_selection();
         return false;
     }
+    const auto* speed_call = find_rva_signature("piano_note_speed_resolver_call");
+    const auto image = core::image_range(context.exe_module);
+    if (!speed_call || speed_call->expected_prologue.empty() || speed_call->rva >= image.size
+        || speed_call->expected_prologue.size() > image.size - speed_call->rva
+        || !core::bytes_equal(image.base + speed_call->rva, speed_call->expected_prologue)) {
+        core::log(core::LogLevel::Error, "[selection] note_speed status=disabled predicate=caller_signature");
+        shutdown_selection();
+        return false;
+    }
+    if (!install_raw_hook(context, "piano_note_speed_resolver",
+            reinterpret_cast<void*>(&note_speed_resolver_detour),
+            reinterpret_cast<void**>(&g_original_note_speed_resolver), g_note_speed_resolver_hook)) {
+        shutdown_selection();
+        return false;
+    }
 
     return true;
 }
@@ -950,6 +1027,7 @@ bool install_selection_hooks(const HookInstallContext& context)
 core::HookShutdownResult shutdown_selection()
 {
     return core::shutdown_gated_hooks(non_audio_hook_gate(), {
+        core::teardown_operation(g_note_speed_resolver_hook),
         core::teardown_operation(g_action_state_query_hook),
         core::teardown_operation(g_selected_entry_getter_hook),
         core::teardown_operation(g_selected_entry_use_hook),
@@ -965,6 +1043,7 @@ core::HookShutdownResult shutdown_selection()
         g_original_selected_entry_use = nullptr;
         g_original_selected_entry_getter = nullptr;
         g_original_action_state_query = nullptr;
+        g_original_note_speed_resolver = nullptr;
     });
 }
 

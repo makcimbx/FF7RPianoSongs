@@ -83,11 +83,12 @@ struct GUObjectArrayView {
 
 struct PianoListEntry {
     FNameValue row_name{};
-    uint32_t reserved = 0;
+    int32_t speed_index = 0;
 };
 
 static_assert(sizeof(PianoListEntry) == 12,
     "Piano list entries are the observed 12-byte backing array elements");
+static_assert(offsetof(PianoListEntry, speed_index) == 8);
 
 struct PianoMusicList {
     static constexpr uintptr_t entries = 0x418;
