@@ -68,11 +68,28 @@ void policy_tests() {
     p.observe(100, 5, -1); require(p.seat != seat && !p.toggle(seat), "new seat rejects stale token");
     p.observe(100, 0, -1); require(!p.seated, "false continuation state");
     AutoplayInputEdge edge;
-    require(!edge.update(true, true), "initial held must release");
-    require(!edge.update(false, true) && !edge.update(true, false)
-        && !edge.update(true, true), "ineligible held must rearm");
-    require(!edge.update(false, true) && edge.update(true, true)
-        && !edge.update(true, true), "one accepted edge");
+    using Result = AutoplayInputEdge::Result;
+    for (bool pad_first : {false, true}) {
+        edge = {};
+        auto sample = [&](bool first, bool second, bool eligible = true) {
+            const bool keyboard = pad_first ? second : first;
+            const auto result = edge.update({keyboard, keyboard}, {}, pad_first ? first : second, eligible);
+            if (result == Result::Press) edge.accept();
+            return result;
+        };
+        require(sample(true, false) == Result::None, "initial held must release");
+        require(sample(false, false) == Result::None && sample(true, false, false) == Result::Ineligible
+            && sample(true, false) == Result::None, "ineligible held must rearm");
+        require(sample(true, true) == Result::Press && sample(true, true) == Result::None,
+            "pre-seat hold must not block a fresh press on another device");
+        require(sample(false, false) == Result::None && sample(true, false) == Result::Press
+            && sample(true, true) == Result::Overlap && sample(true, true) == Result::None,
+            "staggered mapped chord toggled twice");
+        require(sample(true, false) == Result::None && sample(true, true) == Result::Press,
+            "release and repress must recover from a stuck peer");
+        require(sample(false, false) == Result::None && sample(true, true) == Result::Press
+            && sample(true, true) == Result::None, "simultaneous sources toggle once");
+    }
 }
 void install_rejection_test() {
     std::size_t image_size = 0;

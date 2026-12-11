@@ -33,12 +33,38 @@ struct AutoplayPolicy {
 };
 
 struct AutoplayInputEdge {
-    bool armed = false;
-    bool update(bool held, bool eligible) noexcept {
-        if (!held) { armed = true; return false; }
-        const bool edge = armed;
-        armed = false;
-        return eligible && edge;
+    struct Keys {
+        bool ctrl = false, function = false;
+        bool held() const noexcept { return ctrl && function; }
+        bool any() const noexcept { return ctrl || function; }
+    };
+    enum class Result { None, Ineligible, Overlap, Press };
+    enum class Gesture { None, Keyboard, Gamepad };
+    Gesture consumed = Gesture::None;
+    bool keyboard_held = true, gamepad_held = true;
+    bool async_owned = false, window_held = false;
+
+    void accept() noexcept { consumed = keyboard_held ? Gesture::Keyboard : Gesture::Gamepad; }
+
+    Result update(Keys async, Keys window, bool gamepad, bool eligible) noexcept {
+        // Prefer live keys over stale messages, but don't split a window-first hold
+        // while polling is still catching up to the second key.
+        async_owned = async.held() || (async.any() && !window_held) || (async_owned && window.any());
+        const bool keyboard = async.held() || (window.held() && !async_owned);
+        const bool keyboard_press = keyboard && !keyboard_held;
+        const bool pressed = keyboard_press || (gamepad && !gamepad_held);
+        const bool released = (!keyboard && !window.held() && (keyboard_held || window_held))
+            || (!gamepad && gamepad_held);
+        const bool repress = keyboard_press && window_held && consumed == Gesture::Keyboard;
+        keyboard_held = keyboard;
+        window_held = window.held();
+        gamepad_held = gamepad;
+        // A delayed second report joins the same gesture. A release lets that device
+        // work again even if the other one never reports its release.
+        if (!eligible || repress || (released && !pressed)) consumed = Gesture::None;
+        if (!pressed) return Result::None;
+        if (!eligible) return Result::Ineligible;
+        return consumed == Gesture::None ? Result::Press : Result::Overlap;
     }
 };
 

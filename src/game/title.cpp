@@ -366,13 +366,14 @@ void resolve_xinput_get_state()
 }
 
 DifficultyInputProviderFacts sample_difficulty_input(
-    bool& autoplay_held, bool& preview_held, bool& preview_chord_held,
+    AutoplayInputEdge::Keys& keyboard_async, bool& preview_held, bool& stick_chord,
     bool& theme_previous, bool& theme_next)
 {
     const int function_key = autoplay_function_key();
-    autoplay_held = function_key > 0 && function_key <= 12
-        && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
-        && (GetAsyncKeyState(VK_F1 + function_key - 1) & 0x8000) != 0;
+    if (function_key > 0 && function_key <= 12) {
+        keyboard_async.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        keyboard_async.function = (GetAsyncKeyState(VK_F1 + function_key - 1) & 0x8000) != 0;
+    }
     const int preview_key = preview_function_key();
     preview_held = preview_key > 0 && preview_key <= 12
         && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
@@ -394,9 +395,7 @@ DifficultyInputProviderFacts sample_difficulty_input(
                 theme_previous = theme_previous || (l3 && xinput_state.Gamepad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD);
                 theme_next = theme_next || (l3 && xinput_state.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD);
                 constexpr WORD sticks = XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB;
-                autoplay_held = autoplay_held || (xinput_state.Gamepad.wButtons & sticks) == sticks;
-                preview_chord_held = preview_chord_held
-                    || (xinput_state.Gamepad.wButtons & sticks) == sticks;
+                stick_chord = stick_chord || (xinput_state.Gamepad.wButtons & sticks) == sticks;
                 preview_held = preview_held
                     || (xinput_state.Gamepad.wButtons & sticks) == XINPUT_GAMEPAD_RIGHT_THUMB;
                 state.decrement.xinput_held = state.decrement.xinput_held
@@ -411,8 +410,7 @@ DifficultyInputProviderFacts sample_difficulty_input(
     const bool r3 = g_difficulty_event_providers.right_thumbstick_held();
     theme_previous = theme_previous || (l3 && g_difficulty_event_providers.left_trigger_held());
     theme_next = theme_next || (l3 && g_difficulty_event_providers.right_trigger_held());
-    autoplay_held = autoplay_held || (l3 && r3);
-    preview_chord_held = preview_chord_held || (l3 && r3);
+    stick_chord = stick_chord || (l3 && r3);
     preview_held = preview_held || (r3 && !l3);
     return state;
 }
@@ -420,12 +418,16 @@ DifficultyInputProviderFacts sample_difficulty_input(
 void poll_dynamic_difficulty_input_impl()
 {
     const auto seat = autoplay_seated_token();
-    bool autoplay_held = false;
+    AutoplayInputEdge::Keys keyboard_async;
     bool preview_held = false;
-    bool preview_chord_held = false;
+    bool stick_chord = false;
     bool theme_previous = false, theme_next = false;
     const DifficultyInputProviderFacts current = sample_difficulty_input(
-        autoplay_held, preview_held, preview_chord_held, theme_previous, theme_next);
+        keyboard_async, preview_held, stick_chord, theme_previous, theme_next);
+    const unsigned window_keys = g_difficulty_event_providers.autoplay_keys();
+    const AutoplayInputEdge::Keys keyboard_window{
+        (window_keys & (DifficultyEventProviderState::left_ctrl | DifficultyEventProviderState::right_ctrl)) != 0,
+        (window_keys & DifficultyEventProviderState::function_key) != 0};
     DWORD foreground_process = 0;
     const HWND focused_window = GetForegroundWindow();
     if (focused_window) GetWindowThreadProcessId(focused_window, &foreground_process);
@@ -436,10 +438,20 @@ void poll_dynamic_difficulty_input_impl()
             && (GetAsyncKeyState(VK_F1 + key - 1) & 0x8000);
         g_theme_poll(focused, held, theme_previous, theme_next);
     }
-    poll_song_preview(focused, preview_held, preview_chord_held);
-    if (g_autoplay_input_edge.update(autoplay_held, focused && seat != 0)) {
+    poll_song_preview(focused, preview_held, stick_chord);
+    const auto input = g_autoplay_input_edge.update(keyboard_async, keyboard_window, stick_chord, focused && seat != 0);
+    if (input != AutoplayInputEdge::Result::None) {
         bool enabled = false;
-        if (autoplay_toggle(seat, enabled)) {
+        const bool accepted = input == AutoplayInputEdge::Result::Press && autoplay_toggle(seat, enabled);
+        if (accepted) g_autoplay_input_edge.accept();
+        std::ostringstream out;
+        out << "[autoplay] stage=input status=" << (accepted ? "accepted" : "rejected")
+            << " keyboard_async=" << keyboard_async.held() << " keyboard_window=" << keyboard_window.held()
+            << " gamepad=" << stick_chord << " seat=" << seat;
+        if (!accepted) out << " reason=" << (!focused ? "unfocused" : !seat ? "no_seat"
+            : input == AutoplayInputEdge::Result::Overlap ? "overlap" : "policy");
+        core::log(core::LogLevel::Info, out.str());
+        if (accepted) {
             core::log(core::LogLevel::Info, enabled
                 ? "[autoplay] stage=toggle status=enabled" : "[autoplay] stage=toggle status=disabled");
             if (!core::play_toggle_feedback(enabled)) {
@@ -632,17 +644,21 @@ LRESULT CALLBACK difficulty_window_proc(HWND window, UINT message, WPARAM wparam
     }
     if (message == WM_INPUT) {
         update_raw_hid_dpad(lparam);
-    } else if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
-        if (wparam == VK_GAMEPAD_DPAD_LEFT) {
-            g_difficulty_event_providers.update_window_key(true, true);
-        } else if (wparam == VK_GAMEPAD_DPAD_RIGHT) {
-            g_difficulty_event_providers.update_window_key(false, true);
+    } else if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN || message == WM_KEYUP || message == WM_SYSKEYUP) {
+        const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        if (wparam == VK_GAMEPAD_DPAD_LEFT || wparam == VK_GAMEPAD_DPAD_RIGHT) {
+            g_difficulty_event_providers.update_window_key(wparam == VK_GAMEPAD_DPAD_LEFT, down);
+        } else if (!down || (!(lparam & (1L << 30)) && GetForegroundWindow() == window)) {
+            const int key = autoplay_function_key();
+            if (key >= 1 && key <= 12) {
+                if (wparam == VK_CONTROL) {
+                    g_difficulty_event_providers.update_autoplay_key((lparam & (1L << 24))
+                        ? DifficultyEventProviderState::right_ctrl : DifficultyEventProviderState::left_ctrl, down);
+                } else if (wparam == VK_F1 + key - 1) {
+                    g_difficulty_event_providers.update_autoplay_key(DifficultyEventProviderState::function_key, down);
+                }
+            }
         }
-    } else if (message == WM_KEYUP || message == WM_SYSKEYUP) {
-        if (wparam == VK_GAMEPAD_DPAD_LEFT)
-            g_difficulty_event_providers.update_window_key(true, false);
-        else if (wparam == VK_GAMEPAD_DPAD_RIGHT)
-            g_difficulty_event_providers.update_window_key(false, false);
     } else if (message == WM_KILLFOCUS) {
         if (g_theme_focus_lost) g_theme_focus_lost();
         (void)cancel_song_preview("focus_loss");

@@ -519,6 +519,70 @@ void autoplay_input_tests() {
     function=false;poll_dynamic_difficulty_input_impl();configured_key=0;function=true;
     poll_dynamic_difficulty_input_impl();require(toggles==3,"keyboard disabled");
     configured_key=13;poll_dynamic_difficulty_input_impl();require(toggles==3,"F13 unsupported");
+    configured_key=8;accept_toggle=false;poll_dynamic_difficulty_input_impl();
+    accept_toggle=true;controller_buttons[0]=XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_RIGHT_THUMB;
+    poll_dynamic_difficulty_input_impl();
+    require(toggles==4 && feedback==4,"policy rejection blocked fresh pad press");
+}
+void autoplay_window_tests() {
+    reset();install();deferred=true;
+    require(start_title_input_service(module()),"window autoplay startup");
+    auto poll=[] {poll_dynamic_difficulty_input_impl();};
+    auto send=[](UINT message, WPARAM key, LPARAM flags=0) {
+        const auto before=window_messages;
+        require(difficulty_window_proc(g_game_window,message,key,flags)==77 && window_messages==before+1,
+            "autoplay window message must forward exactly once");
+    };
+    configured_key=10;
+    poll();
+    controller_buttons[0]=XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_RIGHT_THUMB;
+    poll();seat_token=1;poll();
+    send(WM_KEYDOWN,VK_CONTROL);
+    send(WM_KEYDOWN,VK_F8);poll();
+    require(!toggles,"wrong function key or held controller");
+    send(WM_SYSKEYDOWN,VK_F10);poll();
+    require(toggles==1 && feedback==1,"window-only keyboard with stale controller");
+    send(WM_SYSKEYDOWN,VK_F10,1L<<30);ctrl=function=true;poll();
+    send(WM_SYSKEYUP,VK_F10);poll();
+    require(toggles==1,"repeat or overlapping async keyboard retriggered");
+    ctrl=function=false;controller_buttons[0]=0;poll();
+    ctrl=function=true;poll();
+    send(WM_KEYDOWN,VK_F10);poll();ctrl=function=false;poll();
+    controller_buttons[0]=XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_RIGHT_THUMB;poll();
+    require(toggles==2 && feedback==2,"delayed window or mapped controller retriggered");
+    controller_buttons[0]=0;poll();
+    controller_buttons[0]=XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_RIGHT_THUMB;poll();
+    require(toggles==3 && feedback==3,"fresh pad press blocked by stuck keyboard");
+    controller_buttons[0]=0;
+    for(UINT loss:{WM_KILLFOCUS,WM_ACTIVATEAPP,WM_INPUT_DEVICE_CHANGE}) {
+        send(loss,loss==WM_INPUT_DEVICE_CHANGE?GIDC_REMOVAL:FALSE);poll();
+        send(WM_KEYDOWN,VK_CONTROL,1L<<30);send(WM_KEYDOWN,VK_F10,1L<<30);poll();
+        require(!g_difficulty_event_providers.autoplay_keys() && toggles==3,
+            "reset or autorepeat restored stale chord");
+        send(WM_KEYDOWN,VK_CONTROL,1L<<24);send(WM_KEYDOWN,VK_F10);
+        require(g_difficulty_event_providers.autoplay_keys()
+                == (DifficultyEventProviderState::right_ctrl | DifficultyEventProviderState::function_key),
+            "right Ctrl not recognized");
+    }
+    send(WM_KEYUP,VK_CONTROL,1L<<24);poll();
+    foreground=false;send(WM_KEYDOWN,VK_CONTROL);foreground=true;poll();
+    require(toggles==3,"background event replayed after focus return");
+    send(WM_KEYUP,VK_F10);configured_key=0;
+    send(WM_KEYDOWN,VK_CONTROL);send(WM_KEYDOWN,VK_F10);poll();
+    require(toggles==3,"disabled keyboard admitted through window");
+    configured_key=10;
+    seat_token=0;controller_buttons[0]=XINPUT_GAMEPAD_LEFT_THUMB|XINPUT_GAMEPAD_RIGHT_THUMB;
+    poll();seat_token=2;poll();
+    send(WM_KEYDOWN,VK_CONTROL);send(WM_KEYDOWN,VK_F10);ctrl=function=true;poll();
+    function=false;poll();function=true;poll();
+    require(toggles==5 && feedback==5,"lost window key-up and held pad masked async repress");
+    send(WM_KEYUP,VK_F10);ctrl=function=false;poll();
+    send(WM_KEYDOWN,VK_F10);function=true;poll();
+    require(toggles==5,"lost window Ctrl release synthesized a shortcut");
+    send(WM_KILLFOCUS,0);function=false;poll();
+    send(WM_KEYDOWN,VK_CONTROL);send(WM_KEYDOWN,VK_F10);function=true;poll();
+    require(toggles==5,"partial async input combined with stale window key");
+    require(shutdown_title().ok(),"window autoplay shutdown");
 }
 void preview_input_tests() {
     reset();g_xinput_get_states={&xinput};
@@ -636,6 +700,7 @@ void result_title_tests() {
 int main() {
     try {
         autoplay_input_tests();
+        autoplay_window_tests();
         preview_input_tests();
         theme_input_tests();
         continuation_scheduler_tests();

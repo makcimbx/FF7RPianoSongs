@@ -390,6 +390,15 @@ public:
             .store(held, std::memory_order_release);
     }
 
+    void update_autoplay_key(unsigned mask, bool down) noexcept
+    {
+        if (down) autoplay_keys_.fetch_or(mask);
+        else autoplay_keys_.fetch_and(~mask);
+    }
+
+    static constexpr unsigned left_ctrl = 1, right_ctrl = 2, function_key = 4;
+    unsigned autoplay_keys() const noexcept { return autoplay_keys_.load(); }
+
     void update_raw_hid(const bool left, const bool right) noexcept
     {
         raw_hid_left_.store(left, std::memory_order_release);
@@ -426,6 +435,7 @@ private:
         player_input_right_.store(false, std::memory_order_release);
         window_key_left_.store(false, std::memory_order_release);
         window_key_right_.store(false, std::memory_order_release);
+        autoplay_keys_.store(0);
         raw_hid_left_.store(false, std::memory_order_release);
         raw_hid_right_.store(false, std::memory_order_release);
         left_thumbstick_.store(false, std::memory_order_release);
@@ -438,6 +448,7 @@ private:
     std::atomic_bool player_input_right_{false};
     std::atomic_bool window_key_left_{false};
     std::atomic_bool window_key_right_{false};
+    std::atomic_uint autoplay_keys_{0};
     std::atomic_bool raw_hid_left_{false};
     std::atomic_bool raw_hid_right_{false};
     std::atomic_bool left_thumbstick_{false};

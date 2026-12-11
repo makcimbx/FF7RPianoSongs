@@ -75,11 +75,17 @@ bool read_state(void* controller, int& current, int& pending) noexcept {
     return decode(entry, current) && decode(next, pending);
 }
 
-void disable_authority() noexcept {
+void disable_authority(const char* reason = nullptr) noexcept {
     begin_song_hud_tick();
-    std::lock_guard lock(g_mutex);
-    g_policy.available = false;
-    g_policy.revoke();
+    bool was_available;
+    {
+        std::lock_guard lock(g_mutex);
+        was_available = g_policy.available;
+        g_policy.available = false;
+        g_policy.revoke();
+    }
+    if (was_available && reason) core::log(core::LogLevel::Error,
+        std::string("[autoplay] stage=authority status=disabled reason=") + reason);
 }
 
 bool __fastcall tick_detour(void* controller, float delta) {
@@ -91,7 +97,8 @@ bool __fastcall tick_detour(void* controller, float delta) {
         if (!admitted) begin_song_hud_tick();
         int current = -1, pending = -1;
         if (admitted) {
-            if (g_controller || !read_state(controller, current, pending)) disable_authority();
+            if (g_controller) disable_authority("reentrant_tick");
+            else if (!read_state(controller, current, pending)) disable_authority("tick_state_read");
             else {
                 begin_song_hud_tick(controller);
                 observe_phase(controller, current, pending);
@@ -189,7 +196,7 @@ bool autoplay_assisted() noexcept {
 void autoplay_observe_native_phase() noexcept {
     if (!g_controller) return;
     int current = -1, pending = -1;
-    if (!read_state(g_controller, current, pending)) { disable_authority(); return; }
+    if (!read_state(g_controller, current, pending)) { disable_authority("phase_state_read"); return; }
     observe_phase(g_controller, current, pending);
 }
 void autoplay_revoke_controller(void* controller) noexcept {
@@ -206,7 +213,7 @@ AutoplayChartScope::AutoplayChartScope(void* chart, void* left, void* right, boo
     void* owned_chart = nullptr;
     if (!read_state(g_controller, current, pending)
         || !core::safe_read_field(g_controller, 0xf48, owned_chart)) {
-        disable_authority(); return;
+        disable_authority("chart_state_or_owner_read"); return;
     }
     const auto owner = reinterpret_cast<std::uintptr_t>(g_controller);
     observe_phase(g_controller, current, pending);
