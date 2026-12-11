@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.4.4 - 2026-12-12
+
+### Fixes
+
+- Carry the selected note speed into gameplay for stock and custom songs.
+  This affects note display, not audio tempo.
+- Autoplay can now read the keyboard shortcut from game window messages
+  when keyboard polling is unavailable. A held or rejected shortcut is less
+  likely to block a fresh press on another device. The log now identifies
+  detected input sources and reasons for rejected toggles.
+
+### Validation limits
+
+- Neither Steam archive was tested in-game for this release. The input changes
+  address a reported conflict with ReShade, but compatibility is unconfirmed.
+
 ## 0.4.3 - 2026-11-06
 
 ### Fixes

@@ -1,7 +1,7 @@
 # FF7RPianoSongs
-<!-- current-release-version: 0.4.3 -->
+<!-- current-release-version: 0.4.4 -->
 
-**Version 0.4.3** · Windows x64 · MIT
+**Version 0.4.4** · Windows x64 · MIT
 
 [![Windows CI](https://github.com/makcimbx/FF7RPianoSongs/actions/workflows/windows-ci.yml/badge.svg)](https://github.com/makcimbx/FF7RPianoSongs/actions/workflows/windows-ci.yml)
 

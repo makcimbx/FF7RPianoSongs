@@ -1,9 +1,18 @@
 # Current Status
 
-Updated 2026-11-19. This page describes the current implementation, release
+Updated 2026-12-12. This page describes the current implementation, release
 limitations and tested artifacts. Public version history remains in
 [CHANGELOG](../CHANGELOG.md); commands and acceptance procedures belong in
 [Build And Release](BuildAndRelease.md) and [In-Game Validation](InGameValidation.md).
+
+## 0.4.4 release disposition (2026-12-12)
+
+- The owner explicitly accepts publication without exact-archive gameplay or
+  the manual scenario matrix for Steam 1.004 and 1.005 for this version only,
+  conditional on independent review and complete automated release checks.
+- Note-speed handoff, physical keyboard and controller input, feedback and
+  ReShade compatibility remain unqualified in-game on both builds. Earlier
+  development runs do not qualify these archives.
 
 ## 0.4.3 Steam 1.004 replacement (2026-11-19)
 
