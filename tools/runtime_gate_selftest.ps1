@@ -324,6 +324,14 @@ function Prepare-PositionalPackaged([object]$Fixture, [string]$SongId = "test-so
         "Keep"
 }
 
+function Collect-FreshLog([object]$Fixture, [string]$ManifestPath) {
+    # A runner's filesystem clock can lag the session clock on immediate writes.
+    $session = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $boundary = ([datetime]$session.runBoundaryUtc).ToUniversalTime()
+    [System.IO.File]::SetLastWriteTimeUtc($Fixture.log, $boundary.AddSeconds(1))
+    Invoke-Gate @{ Action = "Collect"; Session = $ManifestPath } | Out-Null
+}
+
 function Assert-Sentinels([object]$Fixture) {
     Assert-True ((Get-TestHash $Fixture.ini) -eq $Fixture.iniHash) "INI changed"
     Assert-True ((Get-TestHash $Fixture.song) -eq $Fixture.songHash) "song input changed"
@@ -384,7 +392,10 @@ try {
         '2026-01-01 [info] [audio_sead_sidecar] id="test-song" status=ready mabf_size=0x1234 ptr=0x1234567812345678'
     )
     $logLines | Set-Content -LiteralPath $fixture.log -Encoding utf8
-    Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } | Out-Null
+    $boundary = ([datetime]$manifest.runBoundaryUtc).ToUniversalTime()
+    [System.IO.File]::SetLastWriteTimeUtc($fixture.log, $boundary.AddSeconds(-1))
+    Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } -ExpectFailure
+    Collect-FreshLog $fixture $manifestPath
     $evidence = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $manifestPath) "evidence.json") -Raw | ConvertFrom-Json
     Assert-True ($evidence.assessment -eq "Passed") "valid-sidecar evidence did not pass"
     Assert-True ($evidence.startupOrdering -eq "Legacy" -and $evidence.legacyStartupMarkers) `
@@ -426,7 +437,7 @@ try {
         '[audio_sead_sidecar] id="test-song" status=ready mabf_size=0x1',
         '[song] status=repository_settled valid_count=1') |
         Set-Content -LiteralPath $fixture.log -Encoding utf8
-    Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } | Out-Null
+    Collect-FreshLog $fixture $manifestPath
     $evidence = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $manifestPath) "evidence.json") -Raw | ConvertFrom-Json
     Assert-True ($evidence.assessment -eq "Passed" -and
         $evidence.startupOrdering -eq "Progressive" -and
@@ -469,7 +480,7 @@ try {
         $fixture = New-Fixture (Join-Path $temp $nativeCase.Name)
         $manifestPath = Prepare-Development $fixture
         $nativeCase.Lines | Set-Content -LiteralPath $fixture.log -Encoding utf8
-        Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } | Out-Null
+        Collect-FreshLog $fixture $manifestPath
         $evidence = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $manifestPath) "evidence.json") -Raw | ConvertFrom-Json
         Assert-True (($evidence.assessment -eq "Passed") -eq $nativeCase.Pass) "unexpected native assessment: $($nativeCase.Name)"
         if ($nativeCase.Pass) {
@@ -518,7 +529,7 @@ try {
         $fixture = New-Fixture (Join-Path $temp $case.Name)
         $manifestPath = Prepare $fixture
         $case.Lines | Set-Content -LiteralPath $fixture.log -Encoding utf8
-        Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } | Out-Null
+        Collect-FreshLog $fixture $manifestPath
         $evidence = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $manifestPath) "evidence.json") -Raw | ConvertFrom-Json
         Assert-True ($evidence.assessment -ne "Passed") "$($case.Name) evidence unexpectedly passed"
         Invoke-Gate @{ Action = "Finalize"; Session = $manifestPath; Disposition = "Keep" } -ExpectFailure
@@ -788,7 +799,7 @@ try {
         '[startup] status=initialized mode=core_skeleton',
         '[audio_sead_sidecar] id="test-song" status=ready mabf_size=0x1') |
         Set-Content -LiteralPath $fixture.log -Encoding utf8
-    Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } | Out-Null
+    Collect-FreshLog $fixture $manifestPath
     $env:FF7RP_RUNTIME_GATE_TEST_FAILURE = "AfterPreviousDelete"
     Invoke-Gate @{ Action = "Finalize"; Session = $manifestPath; Disposition = "Keep" } -ExpectFailure
     $env:FF7RP_RUNTIME_GATE_TEST_FAILURE = ""
@@ -812,7 +823,7 @@ try {
         '[startup] status=initialized mode=core_skeleton',
         '[audio_sead_sidecar] id="test-song" status=ready mabf_size=0x1') |
         Set-Content -LiteralPath $fixture.log -Encoding utf8
-    Invoke-Gate @{ Action = "Collect"; Session = $manifestPath } | Out-Null
+    Collect-FreshLog $fixture $manifestPath
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     $collectedBytes = [System.IO.File]::ReadAllBytes($manifest.evidence.postLogPath)
     Add-Content -LiteralPath $manifest.evidence.postLogPath -Value 'changed-after-collection'
